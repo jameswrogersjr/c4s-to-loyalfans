@@ -1,0 +1,47 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Debug Upload Code",
+            "type": "python",
+            "request": "launch",
+            "program": "upload_code.py",
+            "console": "integratedTerminal",
+            "cwd": "${workspaceFolder}",
+            "python": "./.venv/bin/python",
+            "env": {
+                "PYTHONPATH": "${workspaceFolder}"
+            },
+            "stopOnEntry": false,
+            "justMyCode": true
+        },
+        {
+            "name": "Debug Parse Clips",
+            "type": "python",
+            "request": "launch",
+            "program": "parse_clips.py",
+            "console": "integratedTerminal",
+            "cwd": "${workspaceFolder}",
+            "python": "./.venv/bin/python",
+            "env": {
+                "PYTHONPATH": "${workspaceFolder}"
+            },
+            "stopOnEntry": false,
+            "justMyCode": true
+        },
+        {
+            "name": "Debug Playwright Codegen",
+            "type": "python",
+            "request": "launch",
+            "program": "playwright_codegen.py",
+            "console": "integratedTerminal",
+            "cwd": "${workspaceFolder}",
+            "python": "./.venv/bin/python",
+            "env": {
+                "PYTHONPATH": "${workspaceFolder}"
+            },
+            "stopOnEntry": false,
+            "justMyCode": true
+        }
+    ]
+}

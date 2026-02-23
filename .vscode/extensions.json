@@ -1,0 +1,12 @@
+{
+    "recommendations": [
+        "ms-python.python",
+        "ms-python.flake8",
+        "ms-python.black-formatter",
+        "ms-python.isort",
+        "mtxr.sqltools",
+        "mtxr.sqltools-driver-sqlite",
+        "ms-playwright.playwright",
+        "ms-vscode.vscode-json"
+    ]
+}

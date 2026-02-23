@@ -1,0 +1,57 @@
+[tool.black]
+line-length = 120
+target-version = ['py38', 'py39', 'py310', 'py311']
+include = '\.pyi?$'
+extend-exclude = '''
+/(
+    # directories
+    \.eggs
+  | \.git
+  | \.hg
+  | \.mypy_cache
+  | \.tox
+  | \.venv
+  | venv
+  | _build
+  | buck-out
+  | build
+  | dist
+  | chrome_user_data
+  | error_screenshots
+)/
+'''
+
+[tool.isort]
+profile = "black"
+line_length = 120
+multi_line_output = 3
+include_trailing_comma = true
+force_grid_wrap = 0
+use_parentheses = true
+ensure_newline_before_comments = true
+
+[tool.pylint]
+[tool.pylint.messages_control]
+# Disable overly pedantic checks
+disable = [
+    "line-too-long",           # C0301 - handled by black
+    "missing-docstring",       # C0111 - not always necessary for simple scripts
+    "too-few-public-methods",  # R0903 - sometimes classes are simple
+    "too-many-arguments",      # R0913 - sometimes functions need many args
+    "too-many-locals",         # R0914 - sometimes functions are complex
+    "too-many-branches",       # R0912 - sometimes logic is complex
+    "too-many-statements",     # R0915 - sometimes functions are long
+    "invalid-name",            # C0103 - allow flexible naming
+    "broad-except",            # W0703 - sometimes catching all exceptions is fine
+    "unused-argument",         # W0613 - sometimes arguments are required by interface
+    "import-outside-toplevel", # C0415 - sometimes needed for conditional imports
+]
+
+[tool.pylint.format]
+max-line-length = 120
+
+[tool.pylint.design]
+max-args = 10
+max-locals = 20
+max-branches = 15
+max-statements = 60

@@ -1,0 +1,30 @@
+# HTML source data (large, parsing phase complete)
+html/
+.venv/
+.local/
+lmedia/
+# Error screenshots and automation artifacts
+error_screenshots/
+*.log
+*.zip
+traces/
+chrome_user_data/
+# Database files
+clips.db
+*.db
+# Environment and credentials
+.env
+# Per-user runtime tracking files
+processed_clips.txt
+skip_list.txt
+to_skip_domain
+error_modals.log
+# Git history backup
+.git.bak/
+# Vim temporary files
+*.swp
+*.swo
+*.swn
+*.un~
+*~
+__pycache__/

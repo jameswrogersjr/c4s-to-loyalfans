@@ -1,0 +1,576 @@
+ADVERSARIAL REVIEW: LoyalFans Preview Video Format Decisions
+================================================================
+
+REVIEWER ROLE: Output format attack surface specialist
+FOCUS: Preview video codec, container, bitrate, resolution, browser compatibility
+DATE: January 26, 2026
+
+EXECUTIVE SUMMARY
+=================
+
+The current implementation selects preview videos in priority: MP4 → WebM → GIF
+
+While MP4 is optimal, CRITICAL FORMAT GAPS exist:
+
+1. No explicit codec specification validation
+2. No bitrate/quality standardization (current: 20-30 Kbps - unacceptable)
+3. No interlaced source handling (WMV conversion likely has artifacts)
+4. No frame rate normalization (current: 5/6 fps = 0.833 fps - likely wrong)
+5. No audio codec standardization
+6. No browser-specific fallback strategy
+7. No file size consistency targets
+8. VP9 WebM fallback breaks iOS/Safari (CRITICAL)
+
+
+ATTACK VECTOR 1: CODEC CHOICE DECISIONS
+========================================
+
+CURRENT STATE:
+- MP4 preferred: H.264 codec
+- WebM fallback: VP9 codec
+- GIF fallback: No codec, largest files
+
+ANALYSIS:
+
+MP4 with H.264:
+- ADVANTAGES:
+  * Universal browser support (Chrome, Firefox, Safari, Edge, mobile)
+  * Hardware acceleration available
+  * Smaller files than VP9
+  * LoyalFans explicitly prefers MP4
+
+- SAMPLE METRICS (32Models_001.mp4):
+  * Codec: H.264
+  * Resolution: 400x300 (extremely low)
+  * Frame rate: 5/6 fps = 0.833 fps (SUSPICIOUS)
+  * File size: 18-47 KB
+  * Bitrate: ~21 Kbps
+
+- CRITICAL ISSUE: 0.833 fps is unusable for video
+
+WebM with VP9:
+- ADVANTAGES:
+  * Open-source, royalty-free
+  * Better compression than H.264
+  * Superior quality-to-bitrate ratio
+
+- DISADVANTAGES:
+  * NOT supported in Safari on iOS (0% compatibility)
+  * NOT supported in Safari macOS (0% compatibility)
+  * NOT supported in Internet Explorer
+  * Slower hardware decoders
+
+- SAMPLE METRICS (32Models_001.webm):
+  * Codec: VP9
+  * Resolution: 400x300
+  * Frame rate: 5/6 fps
+  * File size: 38-77 KB (larger than MP4)
+
+- COMPATIBILITY IMPACT:
+  * ALL iPhone users cannot preview VP9
+  * ALL iPad users cannot preview VP9
+  * ALL Mac Safari users cannot preview VP9
+
+GIF Fallback:
+- FILE SIZE: 165-259 KB (8-15x larger than MP4)
+- QUALITY: Poor animation perception
+- SUPPORT: Universal but inefficient
+
+
+CRITICAL RISK: When MP4 doesn't exist
+======================================
+
+Current code at upload_code.py line 868-876:
+
+    preview_extensions = [".mp4", ".webm", ".gif"]
+    for ext in preview_extensions:
+        test_path = preview_path.with_suffix(ext)
+        if test_path.exists():
+            preview_file_found = test_path
+            break
+
+PROBLEM: Falls back to WebM (VP9)
+
+If selected preview is VP9 WebM:
+1. Upload to LoyalFans SUCCEEDS
+2. iOS user clicks preview
+3. Player shows error or blank screen
+4. NO FALLBACK to GIF
+5. Potential customer CANNOT PREVIEW CONTENT
+6. May NOT PURCHASE despite content quality
+
+This is SILENT FAILURE - upload succeeds but preview broken for Apple devices.
+
+
+ATTACK VECTOR 2: RESOLUTION DECISIONS
+======================================
+
+CURRENT STATE: All samples are 400x300 pixels
+
+INDUSTRY STANDARDS:
+- YouTube thumbnails: 1280x720
+- Twitch previews: 320x180 to 1920x1080
+- Facebook video: 1200x627
+- Current: 400x300 (BELOW MINIMUM VIABLE)
+
+ON MOBILE (most common LoyalFans users):
+- 400x300 scaled to screen width
+- Will appear pixelated/blurry
+- Poor first impression for buyers
+
+RISK: Preview quality impacts purchase decisions
+
+
+ATTACK VECTOR 3: BITRATE AND QUALITY
+====================================
+
+CURRENT STATE:
+- MP4: ~21 Kbps
+- WebM: Bitrate not reported
+- LoyalFans budget: up to 500 MB / 90 seconds = 5.5 Mbps theoretical max
+
+INDUSTRY STANDARDS:
+- Low quality preview: 200-500 Kbps
+- Standard quality: 500-1000 Kbps
+- Current: 20-30 Kbps (BELOW YOUTUBE MINIMUM)
+
+COMPARISON:
+- YouTube minimum: 100+ Kbps
+- Current approach: 1/5th of YouTube minimum
+- This is 1990s streaming quality
+
+RISK: Preview appears low-effort or broken
+Current approach wastes entire quality budget
+
+
+ATTACK VECTOR 4: FRAME RATE ISSUES
+==================================
+
+CURRENT STATE: 5/6 fps = 0.833 fps for all formats
+
+PROBLEM: 0.833 fps is UNUSABLE
+
+STANDARD FRAME RATES:
+- 24 fps: Film industry standard
+- 25 fps: PAL video standard
+- 29.97 fps: NTSC standard (North America)
+- 30 fps: Standard video content
+- 60 fps: Smooth motion (gaming, fast action)
+
+AT 0.833 FPS:
+- Video appears as stop-motion/slideshow
+- Unsuitable for action content
+- Loses motion blur and fluidity
+- May be INCORRECTLY PARSED from source
+
+INVESTIGATION NEEDED:
+Frame rate "5/6" might mean:
+1. 5 frames in 6 seconds (0.833 fps) - interpreted literally
+2. 6 frames total (6 seconds duration)
+3. FFmpeg parsing error
+
+
+ATTACK VECTOR 5: FALLBACK STRATEGY CODE REVIEW
+===============================================
+
+CURRENT LOGIC (upload_code.py lines 866-886):
+
+    preview_path = Path(CONFIG["SAMPLE_DIR"]) / video_data["filename"]
+    preview_extensions = [".mp4", ".webm", ".gif"]
+    preview_file_found = None
+
+    for ext in preview_extensions:
+        test_path = preview_path.with_suffix(ext)
+        if test_path.exists():
+            preview_file_found = test_path
+            break
+
+    if preview_file_found:
+        logging.info("Uploading preview video: %s", preview_file_found)
+        try:
+            page.get_by_role("button", name=" Upload custom preview video"
+            ).set_input_files(str(preview_file_found))
+
+PROBLEMS:
+1. Selects .webm (VP9) as second choice
+   - INCOMPATIBLE with iOS/Safari
+   - INCOMPATIBLE with Mac Safari
+
+2. No validation that selected file is playable video
+   - Could be corrupted MP4
+   - Could be malformed WebM
+   - No error checking
+
+3. Silent failure if all formats unavailable
+   - If no MP4, WebM, or GIF exist
+   - Upload continues without preview
+   - LoyalFans may reject or accept with auto-generated preview
+
+4. No error logging for VP9 incompatibility
+   - Developer cannot see that iOS users get broken preview
+
+
+RECOMMENDED FIX:
+
+    # VP9 breaks iOS - skip it, go straight to GIF fallback
+    preview_extensions = [".mp4", ".gif"]  # Remove .webm
+
+    # Or: Implement browser detection
+    # if browser == "Safari" or browser == "iOS":
+    #     preview_extensions = [".mp4", ".gif"]
+    # else:
+    #     preview_extensions = [".mp4", ".webm", ".gif"]
+
+
+ATTACK VECTOR 6: BROWSER COMPATIBILITY
+=======================================
+
+H.264 in MP4 Container:
+- Chrome: ✓ Supported
+- Firefox: ✓ Supported
+- Safari (macOS): ✓ Supported
+- Safari (iOS): ✓ Supported
+- Edge: ✓ Supported
+- Android Chrome: ✓ Supported
+- Android Firefox: ✓ Supported
+- Internet Explorer: ✓ Supported
+OVERALL: ~95% browser coverage
+
+VP9 in WebM Container:
+- Chrome: ✓ Supported
+- Firefox: ✓ Supported
+- Safari (macOS): ✗ NOT SUPPORTED
+- Safari (iOS): ✗ NOT SUPPORTED
+- Edge: ~ Partial support
+- Android Chrome: ✓ Supported
+- Android Firefox: ✓ Supported
+- Internet Explorer: ✗ NOT SUPPORTED
+OVERALL: ~70% browser coverage (Apple devices fail)
+
+GIF (animated):
+- All browsers: ✓ Supported
+- Quality: Poor
+- File size: Large
+
+
+CRITICAL COMPATIBILITY ISSUE:
+=============================
+
+Current fallback order: MP4 → WebM (VP9) → GIF
+
+When VP9 WebM selected:
+1. Upload to LoyalFans succeeds (server accepts file format)
+2. Desktop user clicks preview → Works fine (VP9 supported)
+3. iOS user clicks preview → Blank/error (VP9 not supported)
+4. Mac Safari user clicks preview → Blank/error (VP9 not supported)
+5. IE user clicks preview → Blank/error (VP9 not supported)
+
+NO AUTOMATIC FALLBACK in browser.
+NO ALTERNATIVE FORMAT available.
+CUSTOMER CANNOT PREVIEW CONTENT.
+
+This is SILENT FAILURE from business perspective.
+
+
+ATTACK VECTOR 7: INTERLACING AND ARTIFACTS
+===========================================
+
+SOURCE CONCERN:
+Preview files are converted from WMV (Windows Media Video)
+- WMV commonly uses INTERLACED encoding
+- Interlaced = top and bottom fields encoded separately
+- Fields combined on playback
+
+If conversion did NOT deinterlace:
+- Combing artifacts appear on motion
+- Horizontal "comb" patterns on moving objects
+- Jagged/serrated edges during movement
+- Visible on every other frame
+
+VERIFICATION MISSING:
+
+Current code doesn't check if preview is interlaced:
+
+    ffprobe -select_streams v:0 -show_entries stream=field_order preview.mp4
+
+Expected output:
+- "progressive" → GOOD
+- "unknown" → ACCEPTABLE
+- "tt" or "bb" or "tb" or "bt" → BAD (interlaced)
+
+If preview is interlaced, artifacts are guaranteed.
+
+
+ATTACK VECTOR 8: AUDIO CODEC
+============================
+
+CURRENT STATE:
+MP4 sample shows NO AUDIO STREAM
+
+Test output:
+    ffprobe -select_streams a:0 preview.mp4
+    [no output = no audio]
+
+ANALYSIS:
+- For preview videos: Audio is OPTIONAL
+- LoyalFans does not mandate audio in preview
+- Video-only preview is ACCEPTABLE
+- Reduces file size (beneficial)
+- No audio codec issues
+
+CONCLUSION: Audio situation is acceptable, should be explicit
+
+
+ATTACK VECTOR 9: FILE SIZE CONSISTENCY
+=======================================
+
+VARIANCE ANALYSIS:
+
+MP4 files:
+- Small: 13 KB
+- Large: 47 KB
+- Variance: 3.6x difference
+
+WebM files:
+- Small: 38 KB
+- Large: 77 KB
+- Variance: 2x difference
+
+GIF files:
+- Small: 165 KB
+- Large: 259 KB
+- Variance: 1.6x difference
+
+INDICATES:
+1. No standardized encoding parameters
+2. Different source durations OR
+3. Different source qualities OR
+4. Random compression settings per file
+5. No quality targets defined across batch
+6. Inefficient use of quality budget
+
+
+ATTACK VECTOR 10: SOURCE GENERATION PROCESS
+============================================
+
+CRITICAL GAP IN REPRODUCIBILITY:
+
+Current code SELECTS existing preview files but doesn't GENERATE them.
+
+Preview files (.mp4, .webm, .gif) must have been pre-created.
+This means format decisions were made during generation, not upload.
+
+MISSING DOCUMENTATION:
+- How were previews generated?
+- What FFmpeg command was used?
+- What bitrate/quality settings?
+- Were sources deinterlaced?
+- Were frame rates corrected?
+- What resolution targets were set?
+- How to regenerate if formats need updating?
+
+This is a MAJOR REPRODUCIBILITY GAP.
+
+If previews need to be regenerated (e.g., to fix frame rate issue),
+there is NO DOCUMENTED PROCESS.
+
+
+SUMMARY TABLE
+=============
+
+Aspect              Current              Assessment              Risk Level
+────────────────────────────────────────────────────────────────────────────
+Container           MP4 primary          Correct choice          LOW
+Video Codec         H.264 in MP4         Optimal                 LOW
+Video Codec         VP9 in WebM          Breaks iOS/Safari       CRITICAL
+Resolution          400x300 px           Too small               MEDIUM
+Bitrate             20-30 Kbps           Unacceptable            MEDIUM
+Frame Rate          0.833 fps            Likely parsing error    MEDIUM
+Audio               None detected        Acceptable for preview  LOW
+Fallback Chain      MP4→WebM→GIF         VP9 choice problematic  CRITICAL
+Interlacing         Unknown              Unvalidated             MEDIUM
+Audio Codec         N/A                  No audio                LOW
+Browser Support     Implicit             Apple excluded          HIGH
+
+
+CRITICAL RECOMMENDATIONS
+=========================
+
+1. FIX VP9 FALLBACK (URGENT - CRITICAL)
+
+   Problem: iOS users cannot preview VP9 content
+
+   Current code (line 868):
+       preview_extensions = [".mp4", ".webm", ".gif"]
+
+   Change to:
+       preview_extensions = [".mp4", ".gif"]
+
+   Reason: GIF is larger but UNIVERSALLY SUPPORTED
+           VP9 completely breaks iOS preview
+
+   Impact: Fixes silent failure for all Apple device users
+
+
+2. VERIFY FRAME RATE (HIGH PRIORITY)
+
+   Command:
+       ffprobe -select_streams v:0 -show_entries stream=r_frame_rate,avg_frame_rate \
+         lmedia/clip_images/32Models\ 001.mp4
+
+   If frame rate is actually 0.833 fps, previews need re-encoding:
+       ffmpeg -i old_preview.mp4 -c:v libx264 -r 25 -b:v 1000k new_preview.mp4
+
+   Note: 0.833 fps is unsuitable for video preview
+
+
+3. UPGRADE RESOLUTION (HIGH PRIORITY)
+
+   Current: 400x300 (too small)
+   Target: 1280x720 minimum (better: 1920x1080)
+
+   Command:
+       ffmpeg -i preview.mp4 -c:v libx264 -vf scale=1280:720 \
+         -r 25 -b:v 1000k preview_hd.mp4
+
+   Reason: 400x300 pixelates on mobile (most common platform)
+
+
+4. UPGRADE BITRATE (MEDIUM PRIORITY)
+
+   Current: 20-30 Kbps (unacceptable)
+   Target: 500-1000 Kbps (quality acceptable for preview)
+   LoyalFans budget: 500 MB / 90 sec = 5.5 Mbps (plenty of room)
+
+   Current approach WASTES available quality budget
+   Consumer perception depends on preview quality
+
+
+5. ADD INTERLACING CHECK (MEDIUM PRIORITY)
+
+   Add validation function:
+
+   def validate_preview(video_path):
+       """Check preview video for issues"""
+       import subprocess
+
+       # Check for interlacing
+       result = subprocess.run([
+           'ffprobe', '-select_streams', 'v:0',
+           '-show_entries', 'stream=field_order',
+           '-of', 'csv=p=0',
+           str(video_path)
+       ], capture_output=True, text=True)
+
+       field_order = result.stdout.strip()
+       if field_order not in ['progressive', 'unknown']:
+           logging.warning(
+               f"WARNING: Preview may be interlaced ({field_order}) - "
+               f"will have combing artifacts on motion"
+           )
+           return False
+       return True
+
+   Call before upload:
+       validate_preview(preview_file_found)
+
+
+6. DOCUMENT PREVIEW GENERATION (CRITICAL)
+
+   Create file: PREVIEW_GENERATION.md
+
+   Document:
+   - Source WMV properties
+   - FFmpeg conversion command
+   - Quality settings (bitrate, resolution, frame rate)
+   - Deinterlacing settings
+   - Output specification checklist
+   - How to regenerate if needed
+
+   This enables maintenance and future updates
+
+
+7. CONSIDER BROWSER-BASED FALLBACK (NICE-TO-HAVE)
+
+   If LoyalFans supports multiple formats, upload both:
+   - Primary: MP4 (H.264)
+   - Fallback: GIF
+
+   Browser JavaScript would try MP4 first, GIF second
+   Ensures all users get working preview
+
+
+BROWSER COMPATIBILITY SOURCES
+=============================
+
+H.264 codec support:
+  https://www.lambdatest.com/web-technologies/hevc
+
+VP9/WebM browser support:
+  https://caniuse.com/webm
+
+Complete web video codec guide:
+  https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs
+
+LoyalFans official specifications:
+  https://loyalfans.zendesk.com/hc/en-us/articles/10223634538396-Video-Store-How-to-Add-A-New-Clip
+
+
+TESTING CHECKLIST
+=================
+
+Before implementation:
+
+[ ] Test MP4 upload on iOS Safari
+    - Verify preview auto-plays
+    - Check video quality perception
+    - Verify no format errors in logs
+
+[ ] Test MP4 upload on Mac Safari
+    - Same verification as iOS
+
+[ ] Remove all MP4 files (to test WebM fallback)
+    - Upload WebM to LoyalFans
+    - TEST on iOS (expect failure with current code)
+    - TEST on Mac Safari (expect failure with current code)
+    - This documents the problem
+
+[ ] Test resolution at various viewports
+    - Desktop (1920x1080)
+    - Tablet (1024x768)
+    - Mobile (375x667 iPhone size)
+    - Verify no pixelation/stretching
+
+[ ] Assess bitrate quality
+    - Watch preview on LoyalFans
+    - Compare with full video quality
+    - Ensure preview justifies purchase decision
+
+
+CONCLUSION
+==========
+
+Current implementation: PARTIALLY CORRECT but CRITICAL GAPS
+
+What's Working:
+✓ MP4/H.264 is primary choice (correct)
+✓ Minimal file sizes (respects bandwidth)
+✓ Basic fallback logic exists
+
+What's Broken:
+✗ VP9 WebM fallback breaks iOS/Safari (CRITICAL)
+✗ 400x300 resolution too small (MEDIUM)
+✗ 0.833 fps likely wrong (MEDIUM)
+✗ 20-30 Kbps bitrate unacceptable (MEDIUM)
+✗ No interlacing validation (MEDIUM)
+✗ No explicit browser compatibility consideration (HIGH)
+✗ No documented source generation process (CRITICAL)
+
+Overall Risk Level: MEDIUM-HIGH for customer experience
+
+Primary Issue: iOS/Safari users get blank preview when WebM selected
+This is SILENT FAILURE - upload succeeds but preview broken
+
+Quick Fix: Remove ".webm" from fallback chain (line 868)
+Full Fix: Re-encode all previews with better resolution/bitrate,
+          verify frame rates, validate interlacing, document process

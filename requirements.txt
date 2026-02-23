@@ -1,0 +1,14 @@
+# LoyalFans Upload Automation - Dependencies
+# Install with: pip install -r requirements.txt
+
+# Core automation
+playwright>=1.56.0
+beautifulsoup4>=4.14.0
+
+# TUI control panels
+textual>=6.6.0
+rich>=14.0.0
+
+# Note: notcurses Python bindings require the C library to be compiled locally.
+# See CLAUDE.md "NotCurses Setup" section for build instructions.
+# The notcurses package is installed separately after building the C library.

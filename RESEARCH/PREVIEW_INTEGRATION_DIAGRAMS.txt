@@ -1,0 +1,468 @@
+================================================================================
+PREVIEW VIDEO INTEGRATION - VISUAL ANALYSIS & DIAGRAMS
+================================================================================
+
+CURRENT ARCHITECTURE (BROKEN)
+================================================================================
+
+    main()
+      │
+      ├─→ sync_playwright()
+      │     │
+      │     ├─→ browser.launch()
+      │     │
+      │     ├─→ PHASE 1: Login
+      │     │     │
+      │     │     └─→ manual_login(page)
+      │     │
+      │     └─→ PHASE 2: Upload Loop
+      │           │
+      │           ├─→ load_video_entries()  [batch of 10]
+      │           │
+      │           └─→ for video in videos:
+      │                 │
+      │                 ├─→ upload_single_video(page, video)
+      │                 │     │
+      │                 │     ├─→ Fill title
+      │                 │     ├─→ Fill description
+      │                 │     ├─→ Upload main video
+      │                 │     ├─→ Upload cover image
+      │                 │     │
+      │                 │     ├─→ [PREVIEW HANDLING - BROKEN] ❌
+      │                 │     │     │
+      │                 │     │     ├─→ Look for preview file
+      │                 │     │     │   (assumes exists in SAMPLE_DIR)
+      │                 │     │     │
+      │                 │     │     ├─→ If found: upload preview
+      │                 │     │     │
+      │                 │     │     └─→ If error: catch & ignore ❌
+      │                 │     │         (no recovery, no user prompt)
+      │                 │     │
+      │                 │     ├─→ Add tags
+      │                 │     ├─→ Set price
+      │                 │     ├─→ POST TO VIDEO STORE
+      │                 │     │
+      │                 │     └─→ return True/False
+      │                 │
+      │                 └─→ wait_for_next_upload()  [6 minute delay]
+      │
+      └─→ Save trace & close browser
+
+
+PROBLEMS WITH CURRENT FLOW
+================================================================================
+
+Problem #1: Silent Failure
+┌─────────────────────────────────────────────────────────────────┐
+│  if preview_file_found:                                         │
+│      try:                                                        │
+│          page.get_by_role("button", ...).set_input_files(...)  │
+│      except Exception as e:                                     │
+│          logging.error("Failed: %s", e)  ❌ Caught but ignored  │
+│          # NO RETURN, NO RAISE!                                │
+│  # Continue to POST TO VIDEO STORE anyway ❌                   │
+│  page.get_by_role("button", name="Post...").click()            │
+└─────────────────────────────────────────────────────────────────┘
+
+Result: Video uploads WITHOUT preview, user sees broken tile on LoyalFans
+
+
+Problem #2: No Generation
+┌─────────────────────────────────────────────────────────────────┐
+│  preview_path = Path(CONFIG["SAMPLE_DIR"]) / video_data[file]   │
+│  for ext in [".mp4", ".webm", ".gif"]:                          │
+│      if test_path.exists():  ← Only checks, never generates!    │
+│          preview_file_found = test_path                         │
+│          break                                                   │
+│  # If no preview found:                                         │
+│  if not preview_file_found:  ← Silently continues with no upload
+│      return True  # Treated as success!                         │
+└─────────────────────────────────────────────────────────────────┘
+
+Result: 60% of videos have no preview (C4S didn't provide them)
+
+
+Problem #3: Wrong Directory Assumption
+┌─────────────────────────────────────────────────────────────────┐
+│  CONFIG = {                                                      │
+│      "VIDEO_DIR": "lmedia/clips",           # Read-only source  │
+│      "SAMPLE_DIR": "lmedia/clip_images",    # Read-only C4S     │
+│      # NO OUTPUT DIR FOR GENERATED PREVIEWS ❌                  │
+│  }                                                               │
+│                                                                  │
+│  File system reality:                                           │
+│  lmedia/                                                         │
+│  ├── clips/                    ← Full videos (source)            │
+│  ├── clip_images/              ← C4S previews (partial, R/O)     │
+│  └── all_by_file_name...       ← Thumbnails                     │
+│                                                                  │
+│  Where to put GENERATED previews? ❌ Nowhere specified!         │
+└─────────────────────────────────────────────────────────────────┘
+
+Result: Can't generate previews (no output dir), can't track them
+
+
+Problem #4: Blocking in Upload Loop
+┌─────────────────────────────────────────────────────────────────┐
+│  for video in videos:              (main thread, blocks GUI)     │
+│      upload_single_video(page, video)  (synchronous)            │
+│          for ext in [".mp4", ...]:                              │
+│              if test_path.exists():                             │
+│                  # If generation added here: ❌                 │
+│                  # generate_preview() - 2-5 seconds             │
+│                  # Browser thread blocked, GUI frozen!          │
+│          page.get_by_role(...).set_input_files(...)             │
+│          page.wait_for_timeout()   # Playwright blocked too     │
+│      wait_for_next_upload()        # 6 minute delay             │
+│                                                                  │
+│  Meanwhile, socket server status_provider() is blocked:         │
+│  └─ TUI can't display status, shows stale info ❌               │
+└─────────────────────────────────────────────────────────────────┘
+
+Result: GUI unresponsive during preview generation, timing unpredictable
+
+
+RECOMMENDED ARCHITECTURE (FIXED)
+================================================================================
+
+    main()
+      │
+      ├─→ sync_playwright()
+      │     │
+      │     ├─→ browser.launch()
+      │     │
+      │     ├─→ PHASE 0: Pre-Process Previews  ✅ NEW
+      │     │     │
+      │     │     ├─→ load_video_entries()
+      │     │     │
+      │     │     └─→ process_batch_previews(videos)  ✅ NEW
+      │     │         │
+      │     │         ├─→ For each video:
+      │     │         │   ├─→ validate_preview(video)  ✅ NEW
+      │     │         │   │   ├─ Check format (mp4/webm/gif)
+      │     │         │   │   ├─ Check duration (≤90s)
+      │     │         │   │   ├─ Check size (≤500MB)
+      │     │         │   │   └─ Return: exists, need_gen, skip
+      │     │         │   │
+      │     │         │   └─→ If need_gen:
+      │     │         │       generate_preview(video)  ✅ NEW
+      │     │         │       ├─ FFmpeg subprocess
+      │     │         │       ├─ 2-5s per video
+      │     │         │       └─ Save to PREVIEW_OUTPUT_DIR
+      │     │         │
+      │     │         ├─→ Update GUI: "Validating previews (5/10)"
+      │     │         │
+      │     │         └─→ Save preview_status.txt  ✅ NEW
+      │     │             (Track: clip_id, status, path)
+      │     │
+      │     ├─→ PHASE 1: Login
+      │     │     │
+      │     │     └─→ manual_login(page)
+      │     │
+      │     └─→ PHASE 2: Upload Loop (Simplified - previews guaranteed)
+      │           │
+      │           ├─→ load_video_entries()  [batch of 10]
+      │           │
+      │           └─→ for idx, video in enumerate(videos):
+      │                 │
+      │                 ├─→ check_gui_commands()  ✅ Moved earlier
+      │                 │   (skip/pause can be handled before upload)
+      │                 │
+      │                 ├─→ upload_single_video(page, video)
+      │                 │     │
+      │                 │     ├─→ Fill title
+      │                 │     ├─→ Fill description
+      │                 │     ├─→ Upload main video
+      │                 │     ├─→ Upload cover image
+      │                 │     │
+      │                 │     ├─→ [PREVIEW SIMPLIFIED] ✅
+      │                 │     │   preview_path = get_preview_path(video)
+      │                 │     │   # Guaranteed to exist, no validation
+      │                 │     │   page.get_by_role(...).set_input_files(str)
+      │                 │     │
+      │                 │     ├─→ Add tags
+      │                 │     ├─→ Set price
+      │                 │     └─→ POST TO VIDEO STORE
+      │                 │
+      │                 └─→ wait_for_next_upload(idx, total)  ✅ Enhanced
+      │                     # Now accounts for preview time in calculation
+      │
+      └─→ Save trace & close browser
+
+
+PHASE 0 DETAILS: PREVIEW PROCESSING
+================================================================================
+
+process_batch_previews(video_entries):
+  │
+  ├─→ Initialize:
+  │   ├─ preview_results = {}
+  │   ├─ success_count = 0
+  │   ├─ fail_count = 0
+  │   ├─ skip_count = 0
+  │   └─ total_duration = 0
+  │
+  ├─→ For each video in batch:
+  │   │
+  │   ├─→ Update GUI: "Validating preview {idx}/{total}"
+  │   │
+  │   ├─→ validate_preview(video)
+  │   │   │
+  │   │   ├─→ Check if preview exists:
+  │   │   │   ├─ Search SAMPLE_DIR
+  │   │   │   ├─ Search PREVIEW_OUTPUT_DIR
+  │   │   │   └─ Return: (exists: bool, path: Path or None)
+  │   │   │
+  │   │   ├─→ If exists: validate format
+  │   │   │   ├─ Check: is_mp4(path) or is_webm(path) or is_gif(path)?
+  │   │   │   └─ Return: (valid: bool, error: str or None)
+  │   │   │
+  │   │   ├─→ If valid: validate duration
+  │   │   │   ├─ Extract duration: ffprobe -show_entries format=duration
+  │   │   │   ├─ Check: duration ≤ 90 seconds?
+  │   │   │   └─ Return: (valid: bool, duration: int or None)
+  │   │   │
+  │   │   └─→ If valid: validate size
+  │   │       ├─ Check: file_size ≤ 500MB?
+  │   │       └─ Return: (valid: bool, size: int or None)
+  │   │
+  │   ├─→ Decision: What to do?
+  │   │   │
+  │   │   ├─→ Status=READY: Preview exists and valid ✅
+  │   │   │   └─ preview_results[clip_id] = {
+  │   │   │       status: 'ready',
+  │   │   │       path: '/path/to/preview.mp4',
+  │   │   │       size: 3500000,
+  │   │   │       generated: False  }
+  │   │   │
+  │   │   ├─→ Status=NEED_GENERATE: Preview doesn't exist ⚠
+  │   │   │   │
+  │   │   │   └─→ generate_preview(video):
+  │   │   │       │
+  │   │   │       ├─ Check: FFmpeg installed?
+  │   │   │       ├─ Check: Source video exists?
+  │   │   │       ├─ Run: ffmpeg -i source.wmv -ss 5 -t 10 -c:v h264 -b:v 500k output.mp4
+  │   │   │       ├─ Check: Generation succeeded? (≤30s timeout)
+  │   │   │       ├─ Validate: output format, duration, size
+  │   │   │       │
+  │   │   │       └─ If success:
+  │   │   │           preview_results[clip_id] = {
+  │   │   │               status: 'generated',
+  │   │   │               path: '/path/processed_previews/file.mp4',
+  │   │   │               size: 3500000,
+  │   │   │               duration_ms: 4523  }
+  │   │   │       
+  │   │   │       └─ If failed (timeout/error):
+  │   │   │           preview_results[clip_id] = {
+  │   │   │               status: 'failed',
+  │   │   │               error: 'ffmpeg timeout',
+  │   │   │               action: 'skip_video'  }
+  │   │   │
+  │   │   └─→ Status=INVALID_FORMAT: Exists but wrong format ❌
+  │   │       │
+  │   │       ├─→ Try: Re-encode to valid format
+  │   │       │   └─ Similar to generate_preview, but from existing
+  │   │       │
+  │   │       └─→ If fails:
+  │   │           preview_results[clip_id] = {
+  │   │               status: 'failed',
+  │   │               error: 'invalid format, re-encode failed',
+  │   │               action: 'skip_video'  }
+  │
+  ├─→ After processing all:
+  │   ├─ save_preview_status(preview_results)  ← Write preview_status.txt
+  │   ├─ report_summary(success_count, fail_count, skip_count)
+  │   └─ Update GUI: "Preview processing complete: 87 ready, 3 skipped"
+  │
+  └─→ Return: ProcessResult {
+      ready: 87,
+      skipped: 3,
+      total_duration_ms: 12453,
+      videos_to_upload: [list of videos with valid previews]
+    }
+
+
+SOCKET/GUI INTEGRATION - NEW COMMANDS
+================================================================================
+
+NEW COMMAND: skip_preview
+    Purpose: Don't upload preview for this specific clip
+    Command: {"command": "skip_preview", "args": {"clip_id": 5001}}
+    Response: {"status": "ok", "action": "skip_preview", "clip_id": 5001}
+    Usage: User marks specific clip "don't need preview"
+    Effect: upload_single_video() skips preview upload for clip 5001
+
+NEW COMMAND: use_default_preview
+    Purpose: Use LoyalFans default preview instead of upload
+    Command: {"command": "use_default_preview", "args": {"clip_id": 5001}}
+    Response: {"status": "ok", "action": "use_default"}
+    Usage: Generated preview didn't look good, use default
+    Effect: upload_single_video() skips preview button entirely
+
+NEW COMMAND: preview_status
+    Purpose: Get current preview processing stats
+    Command: {"command": "preview_status"}
+    Response: {
+        "status": "ok",
+        "action": "preview_status",
+        "processing_enabled": true,
+        "queue_size": 5,
+        "current_file": "clip_5087.wmv",
+        "success_count": 87,
+        "fail_count": 0,
+        "skip_count": 2,
+        "estimated_time_remaining_seconds": 45
+    }
+    Usage: Monitor preview generation progress
+    Effect: TUI can display real-time progress bar
+
+NEW COMMAND: enable_preview_gen
+    Purpose: Enable/disable preview generation
+    Command: {"command": "enable_preview_gen", "args": {"enabled": false}}
+    Response: {"status": "ok", "action": "enable_preview_gen", "enabled": false}
+    Usage: Disable if FFmpeg not available, use existing previews only
+    Effect: Phase 0 skips generation, validates existing only
+
+
+BATCH SPREADING TIME ACCOUNTING
+================================================================================
+
+CURRENT (WRONG):
+┌─────────────────────────────────────────────────────────────────┐
+│ CONFIG:                                                          │
+│   BATCH_SIZE = 10                                               │
+│   BATCH_SPREAD_HOURS = 1  → 60 minutes                          │
+│                                                                  │
+│ Calculation:                                                     │
+│   total_seconds = 1 * 3600 = 3600s                              │
+│   avg_delay = 3600 / (10 - 1) = 400s ≈ 6.6 min gap             │
+│                                                                  │
+│ Timeline:                                                        │
+│   Video 1: upload (45s) → wait 6.6min → done                   │
+│   Video 2: upload (45s) → wait 6.6min → done                   │
+│   ...                                                            │
+│   Video 10: upload (45s) → no wait                              │
+│                                                                  │
+│ Total time: ~60 minutes ✓ (works)                               │
+│                                                                  │
+│ BUT if preview generation added:                               │
+│   Video 1: generate (5s) + upload (45s) → wait 6.6min → done   │
+│   Result: Spreads WIDER, ~65 minutes total                      │
+│   Expected: 60 minutes                                          │
+│   Problem: 5 seconds per video * 10 = 50 seconds overhead ❌   │
+└─────────────────────────────────────────────────────────────────┘
+
+RECOMMENDED (RIGHT):
+┌─────────────────────────────────────────────────────────────────┐
+│ Phase 0 approach (best):                                         │
+│   - ALL preview work happens BEFORE batch starts                │
+│   - Batch spreading only measures UPLOAD time                   │
+│   - Result: 60 minutes = exactly 60 minutes ✓                   │
+│                                                                  │
+│ If inline generation unavoidable (not recommended):             │
+│   Account for average generation time:                          │
+│                                                                  │
+│   estimate_avg_generation_time = 5  # seconds                  │
+│   estimate_avg_upload_time = 45     # seconds                  │
+│   total_per_video = generation_time + upload_time              │
+│   total_batch_work = total_per_video * batch_size              │
+│                                                                  │
+│   remaining_spread_time = (spread_hours * 3600) - total_batch  │
+│   num_gaps = batch_size - 1                                     │
+│                                                                  │
+│   if remaining_spread_time > 0:                                │
+│       avg_gap = remaining_spread_time / num_gaps                │
+│   else:                                                          │
+│       avg_gap = 0  # Can't spread further                       │
+│                                                                  │
+│   Example:                                                       │
+│   - Spread 60 min, estimate 5s+45s=50s per video               │
+│   - Total work: 50s * 10 = 500s = 8.3 min                      │
+│   - Remaining: 60 - 8.3 = 51.7 min                             │
+│   - Gaps: 10 - 1 = 9                                            │
+│   - Gap per video: 51.7 / 9 = 5.7 min                          │
+│   - Result: 50s + 5.7min = 6.2 min total per video ✓           │
+└─────────────────────────────────────────────────────────────────┘
+
+
+ERROR HANDLING FLOW
+================================================================================
+
+Current (BROKEN):
+    Upload preview
+        ↓ try
+        ├─→ Success: log "completed successfully"
+        │
+        └─→ Exception: log "Failed to upload preview" ❌
+            (continue anyway, silently fails)
+
+
+Recommended (ROBUST):
+    Upload preview
+        ↓ try
+        ├─→ Success: log "completed successfully"
+        │
+        └─→ Exception: 
+            │
+            ├─→ Log error with details
+            ├─→ Take error screenshot
+            │
+            └─→ Decide action:
+                │
+                ├─→ Transient error (network): Retry (2-3 times)
+                │
+                ├─→ Permanent error (format): Skip preview or skip video
+                │
+                └─→ Unknown error: Ask user what to do
+                    │
+                    ├─→ "Continue without preview?" (Y/N)
+                    ├─→ "Retry preview upload?" (Y/N)
+                    ├─→ "Skip this video?" (Y/N)
+                    └─→ "Quit?" (Y/N)
+
+
+TRACKING FILE: preview_status.txt
+================================================================================
+
+Format: CSV with headers
+┌─────────────────────────────────────────────────────────────────┐
+│ clip_id,status,path,size_bytes,generated_date,duration_ms      │
+│ 5001,exists,lmedia/clip_images/file1.mp4,45000000,2026-01-20,0 │
+│ 5002,generated,lmedia/processed/file2.mp4,3500000,2026-01-26,2345
+│ 5003,invalid_format,none,-1,2026-01-26,0                       │
+│ 5004,generation_failed,none,-1,2026-01-26,30000                │
+│ 5005,missing_source,none,-1,2026-01-26,0                       │
+│ 5006,skipped_manual,none,-1,2026-01-26,0                       │
+│ 5007,too_large,none,-1,2026-01-26,0                            │
+│ 5008,too_long,none,-1,2026-01-26,0                             │
+└─────────────────────────────────────────────────────────────────┘
+
+Statuses:
+  - exists: Found in SAMPLE_DIR, valid
+  - generated: Generated from source video
+  - invalid_format: File exists but wrong format
+  - generation_failed: FFmpeg failed (timeout/error)
+  - missing_source: Source video not found
+  - skipped_manual: User chose to skip
+  - too_large: Preview > 500MB
+  - too_long: Preview > 90 seconds
+
+
+================================================================================
+INTEGRATION TESTING MATRIX
+================================================================================
+
+Scenario | Current | Recommended | Notes
+---------|---------|-------------|-------
+Preview exists | ✓ Works | ✓ Works | No problem
+Preview missing | ✗ Fails silently | ✓ Generates | User gets preview
+Preview invalid | ✗ Fails silently | ✓ Re-encodes | Format converted
+Upload fails | ✗ Continues anyway | ✓ Asks user | Recovery option
+GUI skip | ✗ Too late | ✓ Before upload | Responsive
+GUI pause | ✗ Ignores | ✓ Pauses | Smooth control
+Batch timing | ✗ Wrong | ✓ Accurate | Predictable
+Socket status | ✗ No preview info | ✓ Full metrics | Visible progress
+Resume after fail | ✗ No tracking | ✓ Resumes | Recovery
+FFmpeg missing | ✗ Crashes | ✓ Disables gracefully | Fallback
+
+================================================================================

@@ -1,0 +1,63 @@
+[flake8]
+# Set line length to 120 characters
+max-line-length = 120
+
+# Ignore specific error codes that are more annoying than helpful
+ignore = 
+    # E501: line too long (handled by black)
+    E501,
+    # W503: line break before binary operator (conflicts with W504, black handles this)
+    W503,
+    # E203: whitespace before ':' (conflicts with black)
+    E203,
+    # E402: module level import not at top of file (sometimes needed for path manipulation)
+    E402,
+    # W291: trailing whitespace (black handles this)
+    W291,
+    # W292: no newline at end of file (black handles this)
+    W292,
+    # W293: blank line contains whitespace (black handles this)
+    W293
+
+# Focus on issues that actually matter
+select = 
+    # Errors that indicate real problems
+    E9,   # Runtime errors
+    F63,  # Invalid syntax
+    F7,   # Syntax errors
+    F82,  # Undefined name errors
+    # Warnings for code quality
+    W6,   # Deprecation warnings
+    # Import issues
+    F401, # Imported but unused
+    F811, # Redefined while unused
+    F821, # Undefined name
+    F822, # Undefined name in __all__
+    F823, # Local variable referenced before assignment
+
+# Exclude common directories that don't need linting
+exclude = 
+    .git,
+    __pycache__,
+    .venv,
+    venv,
+    env,
+    .tox,
+    .eggs,
+    *.egg,
+    build,
+    dist,
+    chrome_user_data,
+    error_screenshots
+
+# Allow longer complexity for practical code
+max-complexity = 15
+
+# Show source code for violations
+show-source = True
+
+# Count violations
+count = True
+
+# Display statistics
+statistics = True

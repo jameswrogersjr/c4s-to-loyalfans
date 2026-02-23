@@ -1,0 +1,57 @@
+{
+    "python.defaultInterpreterPath": "./.venv/bin/python",
+    "python.terminal.activateEnvironment": true,
+    "python.linting.enabled": true,
+    "python.linting.pylintEnabled": false,
+    "python.linting.flake8Enabled": true,
+    "python.linting.flake8Args": [
+        "--max-line-length=120",
+        "--ignore=E501,W503,E203"
+    ],
+    "python.formatting.provider": "black",
+    "python.formatting.blackArgs": [
+        "--line-length=120"
+    ],
+    "python.sortImports.args": [
+        "--profile",
+        "black",
+        "--line-length=120"
+    ],
+    "editor.formatOnSave": true,
+    "editor.codeActionsOnSave": {
+        "source.organizeImports": "explicit"
+    },
+    "files.exclude": {
+        "**/__pycache__": true,
+        "**/*.pyc": true,
+        "**/.pytest_cache": true,
+        "**/trace_*.zip": true,
+        "**/loyalfans_upload_*.log": true,
+        "**/error_*.png": true,
+        "**/debug_*.png": true
+    },
+    "python.analysis.typeCheckingMode": "basic",
+    "python.analysis.autoImportCompletions": true,
+    "python.analysis.diagnosticSeverityOverrides": {
+        "reportMissingImports": "error",
+        "reportMissingTypeStubs": "none",
+        "reportUnusedImport": "warning",
+        "reportUnusedVariable": "warning",
+        "reportUndefinedVariable": "error",
+        "reportAttributeAccessIssue": "warning",
+        "reportOptionalMemberAccess": "none",
+        "reportOptionalSubscript": "none",
+        "reportOptionalOperand": "none",
+        "reportGeneralTypeIssues": "warning"
+    },
+    "editor.rulers": [
+        120
+    ],
+    "sqltools.connections": [
+        {
+            "name": "clips.db",
+            "driver": "SQLite",
+            "database": "./clips.db"
+        }
+    ]
+}
